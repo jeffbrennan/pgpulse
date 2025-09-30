@@ -5,6 +5,7 @@ from typing import Any
 
 import psycopg2
 from dotenv import load_dotenv
+from psycopg2 import sql
 from psycopg2.extensions import connection, cursor
 
 from src.utils import timeit
@@ -43,8 +44,8 @@ def load_json() -> list[dict]:
     return all_json_data
 
 
-def truncate_table() -> None:
-    print("truncating table")
+def truncate_table(table_name: str) -> None:
+    print("truncating", table_name)
     con, cur = get_cursor()
     with con, cur:
         cur.execute(f"TRUNCATE TABLE {target}")
@@ -53,10 +54,13 @@ def truncate_table() -> None:
 
 @timeit
 def insert_batch(chunk: list[dict]) -> None:
-    insert_query = f"""
-    INSERT INTO {target} (id, data)
-    SELECT * FROM json_populate_recordset(NULL::{target}, %s);
-    """
+    insert_query = sql.SQL("""
+        INSERT INTO {target} (id, data)
+        SELECT * FROM json_populate_recordset(NULL::{target}, %s)
+        ON CONFLICT (id) DO NOTHING;
+    """).format(
+        target=sql.Identifier(target),
+    )
 
     con, cur = get_cursor()
     with con, cur:
@@ -64,16 +68,38 @@ def insert_batch(chunk: list[dict]) -> None:
         con.commit()
 
 
+def insert_from_stg(stg_table: str, prod_table: str, cols: list[str]) -> None:
+    cols_sql = sql.SQL(", ").join(map(sql.Identifier, cols))
+
+    insert_query = sql.SQL("""
+        INSERT INTO {prod_table} ({cols})
+        SELECT {cols} FROM {stg_table}
+        ON CONFLICT (id) DO NOTHING;
+    """).format(
+        prod_table=sql.Identifier(prod_table),
+        stg_table=sql.Identifier(stg_table),
+        cols=cols_sql,
+    )
+
+    con, cur = get_cursor()
+    with con, cur:
+        cur.execute(insert_query)
+        con.commit()
+
+
+@timeit
 def main():
     all_json_data = load_json()
-    truncate_table()
 
-    json_chunks = chunks(all_json_data, 500)[0:5]
+    json_chunks = chunks(all_json_data, 5000)
     for i, chunk in enumerate(json_chunks, 1):
         print(i, "/", len(json_chunks))
         clean_chunk = [format_dict(record) for record in chunk]
         insert_batch(clean_chunk)
 
+    insert_from_stg(target, prod_target, ["id", "data"])
+
 
 target = "stg__github"
+prod_target = "github"
 main()
