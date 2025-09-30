@@ -1,0 +1,3 @@
+CREATE TABLE IF NOT EXISTS github (id BIGINT, data JSONB);
+
+CREATE TABLE IF NOT EXISTS stg__github (id BIGINT, data JSONB);
