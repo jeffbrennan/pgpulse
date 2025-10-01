@@ -74,6 +74,7 @@ def insert_from_stg(stg_table: str, prod_table: str, cols: list[str]) -> None:
     insert_query = sql.SQL("""
         INSERT INTO {prod_table} ({cols})
         SELECT {cols} FROM {stg_table}
+        WHERE data->>'type' in ('PushEvent', 'CreateEvent', 'PullRequestEvent')
         ON CONFLICT (id) DO NOTHING;
     """).format(
         prod_table=sql.Identifier(prod_table),
